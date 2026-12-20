@@ -100,10 +100,11 @@ async function fetchCharacterFromBlizzard(firstName, lastName, accessToken) {
   return {
     firstName,
     lastName,
-    _raw: data,
     name: data.name,
+    surname: data.surname,
     class: unwrapLocalized(data.character_class && data.character_class.name),
     level: data.level,
+    experience: data.experience,
     lastLoginTimestamp: data.last_login_timestamp
   };
 }
