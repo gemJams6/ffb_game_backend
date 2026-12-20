@@ -36,6 +36,7 @@ const {
   getCalculatorState,
   saveCalculatorState
 } = require("./newEraCalculator");
+const { getCharacterLeaderboard } = require("./wowCharacters");
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -464,6 +465,17 @@ app.post("/api/new-era-calculator", async (req, res) => {
   } catch (error) {
     console.error("Error saving new era calculator state:", error);
     res.status(error.statusCode || 500).json({ error: error.message || "Failed to save calculator state" });
+  }
+});
+
+app.post("/api/wow-characters", async (req, res) => {
+  try {
+    const { characters } = req.body;
+    const result = await getCharacterLeaderboard(characters);
+    res.json(result);
+  } catch (error) {
+    console.error("Error loading WoW characters:", error);
+    res.status(error.statusCode || 500).json({ error: error.message || "Failed to load characters" });
   }
 });
 
