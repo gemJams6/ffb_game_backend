@@ -40,6 +40,74 @@ function getXpProgress(level, experience) {
   return { xpToNextLevel, xpPercent };
 }
 
+// A single always-increasing number (full XP earned since level 1) so two
+// snapshots can be diffed even when the character leveled up in between --
+// comparing raw `experience` alone would look like a huge loss right after
+// a level-up resets it back toward 0.
+function totalXpEarned(level, experience) {
+  let total = experience || 0;
+  for (let lvl = 1; lvl < level; lvl++) {
+    total += XP_TO_NEXT_LEVEL[lvl] || 0;
+  }
+  return total;
+}
+
+const WEEKLY_PROGRESS_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+
+let snapshotsCollection;
+
+function initWowSnapshotsCollection(db) {
+  snapshotsCollection = db.collection("wowCharacterSnapshots");
+  // One snapshot per character per day -- enough resolution for a weekly
+  // delta without the collection growing unbounded on every 4h poll.
+  snapshotsCollection.createIndex({ key: 1, day: 1 }, { unique: true }).catch((err) => {
+    console.error("Failed to create wow snapshot index:", err);
+  });
+}
+
+function dayString(date) {
+  return date.toISOString().slice(0, 10);
+}
+
+async function recordDailySnapshot(key, level, experience) {
+  if (!snapshotsCollection) return; // Mongo not wired up (e.g. local dev) -- progress just stays unavailable
+  try {
+    await snapshotsCollection.updateOne(
+      { key, day: dayString(new Date()) },
+      { $setOnInsert: { key, level, experience, capturedAt: new Date() } },
+      { upsert: true }
+    );
+  } catch (err) {
+    console.error(`Failed to record WoW snapshot for ${key}:`, err);
+  }
+}
+
+// Progress since the oldest snapshot that's still >= 7 days old -- the
+// most recent one in that older bucket is the closest available
+// approximation of "a week ago" given once-a-day sampling.
+async function getWeeklyProgress(key, level, experience) {
+  if (!snapshotsCollection) return null;
+
+  try {
+    const baseline = await snapshotsCollection
+      .find({ key, capturedAt: { $lte: new Date(Date.now() - WEEKLY_PROGRESS_WINDOW_MS) } })
+      .sort({ capturedAt: -1 })
+      .limit(1)
+      .next();
+
+    if (!baseline) return null; // not enough history yet
+
+    return {
+      levelsGained: level - baseline.level,
+      xpGained: totalXpEarned(level, experience) - totalXpEarned(baseline.level, baseline.experience),
+      since: baseline.capturedAt
+    };
+  } catch (err) {
+    console.error(`Failed to compute WoW weekly progress for ${key}:`, err);
+    return null;
+  }
+}
+
 let cachedToken = null; // { accessToken, expiresAt }
 let tokenRequest = null; // in-flight promise, so concurrent callers share one fetch
 
@@ -120,6 +188,8 @@ async function fetchCharacterFromBlizzard(firstName, lastName, accessToken) {
   const data = await res.json();
 
   const { xpToNextLevel, xpPercent } = getXpProgress(data.level, data.experience);
+  const key = characterKey(firstName, lastName);
+  await recordDailySnapshot(key, data.level, data.experience);
 
   return {
     firstName,
@@ -153,19 +223,29 @@ async function mapWithConcurrency(items, limit, worker) {
   return results;
 }
 
+async function withWeeklyProgress(data) {
+  if (data.error) return data;
+  const weekly = await getWeeklyProgress(characterKey(data.firstName, data.lastName), data.level, data.experience);
+  return {
+    ...data,
+    weeklyLevelsGained: weekly ? weekly.levelsGained : null,
+    weeklyXpGained: weekly ? weekly.xpGained : null
+  };
+}
+
 async function getOneCharacter(firstName, lastName, accessToken) {
   const key = characterKey(firstName, lastName);
   const cached = characterCache.get(key);
   const isStale = !cached || Date.now() - cached.fetchedAt >= CACHE_MAX_AGE_MS;
 
-  if (!isStale) return cached.data;
+  if (!isStale) return withWeeklyProgress(cached.data);
 
   try {
     const data = await fetchCharacterFromBlizzard(firstName, lastName, accessToken);
     characterCache.set(key, { data, fetchedAt: Date.now() });
-    return data;
+    return withWeeklyProgress(data);
   } catch (err) {
-    if (cached) return cached.data; // serve stale rather than drop the character
+    if (cached) return withWeeklyProgress(cached.data); // serve stale rather than drop the character
     return { firstName, lastName, error: err.message || "Failed to load character" };
   }
 }
@@ -192,4 +272,4 @@ async function getCharacterLeaderboard(characters) {
   );
 }
 
-module.exports = { getCharacterLeaderboard };
+module.exports = { getCharacterLeaderboard, initWowSnapshotsCollection };

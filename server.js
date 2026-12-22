@@ -36,7 +36,7 @@ const {
   getCalculatorState,
   saveCalculatorState
 } = require("./newEraCalculator");
-const { getCharacterLeaderboard } = require("./wowCharacters");
+const { getCharacterLeaderboard, initWowSnapshotsCollection } = require("./wowCharacters");
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -492,6 +492,7 @@ async function startServer() {
     initMovieNightCollection(db);
     initDraftOrderCollection(db);
     initNewEraCalculatorCollection(db);
+    initWowSnapshotsCollection(db);
 
     app.listen(PORT, () => {
       console.log(`Server running on port ${PORT}`);
