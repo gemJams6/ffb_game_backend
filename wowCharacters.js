@@ -211,17 +211,15 @@ async function fetchAvatarUrl(slug, accessToken) {
   }
 }
 
-// Class icons are shared across every character of that class, so they're
-// cached by class id (not per-character) -- at most 13 lookups ever per
-// server run, however many characters are on the roster.
-const classIconCache = new Map(); // classId -> iconUrl (or null)
-
-async function fetchClassIconUrl(classHref, accessToken) {
+// Shared by class icons and profession icons: both are "detail resource
+// -> media link -> icon asset" two-hop lookups, just starting from a
+// different WowLink.
+async function fetchIconUrlViaMediaLink(detailHref, accessToken) {
   try {
-    const classRes = await fetch(classHref, { headers: { Authorization: `Bearer ${accessToken}` } });
-    if (!classRes.ok) return null;
-    const classDetail = await classRes.json();
-    const mediaHref = classDetail.media && classDetail.media.key && classDetail.media.key.href;
+    const detailRes = await fetch(detailHref, { headers: { Authorization: `Bearer ${accessToken}` } });
+    if (!detailRes.ok) return null;
+    const detail = await detailRes.json();
+    const mediaHref = detail.media && detail.media.key && detail.media.key.href;
     if (!mediaHref) return null;
 
     const mediaRes = await fetch(mediaHref, { headers: { Authorization: `Bearer ${accessToken}` } });
@@ -230,17 +228,35 @@ async function fetchClassIconUrl(classHref, accessToken) {
     const icon = (mediaData.assets || []).find((a) => a.key === "icon");
     return icon ? icon.value : null;
   } catch (err) {
-    console.error("Failed to fetch class icon:", err);
+    console.error(`Failed to fetch icon via ${detailHref}:`, err);
     return null;
   }
 }
+
+// Class icons are shared across every character of that class, so they're
+// cached by class id (not per-character) -- at most 13 lookups ever per
+// server run, however many characters are on the roster.
+const classIconCache = new Map(); // classId -> iconUrl (or null)
 
 async function getClassIconUrl(classId, classHref, accessToken) {
   if (classId == null || !classHref) return null;
   if (classIconCache.has(classId)) return classIconCache.get(classId);
 
-  const iconUrl = await fetchClassIconUrl(classHref, accessToken);
+  const iconUrl = await fetchIconUrlViaMediaLink(classHref, accessToken);
   classIconCache.set(classId, iconUrl);
+  return iconUrl;
+}
+
+// Same idea for professions -- cached by profession id, shared across every
+// character that has that profession.
+const professionIconCache = new Map(); // professionId -> iconUrl (or null)
+
+async function getProfessionIconUrl(professionId, professionHref, accessToken) {
+  if (professionId == null || !professionHref) return null;
+  if (professionIconCache.has(professionId)) return professionIconCache.get(professionId);
+
+  const iconUrl = await fetchIconUrlViaMediaLink(professionHref, accessToken);
+  professionIconCache.set(professionId, iconUrl);
   return iconUrl;
 }
 
@@ -359,11 +375,18 @@ async function getCharacterLeaderboard(characters) {
 // cached the same way as the main profile so repeat clicks are free.
 const professionsCache = new Map(); // key -> { data, fetchedAt }
 
-function mapProfessionTier(tier) {
+async function mapProfessionTier(tier, accessToken) {
+  const iconUrl = await getProfessionIconUrl(
+    tier.profession && tier.profession.id,
+    tier.profession && tier.profession.key && tier.profession.key.href,
+    accessToken
+  );
+
   return {
     name: tier.profession && tier.profession.name,
     skillPoints: tier.tiers ? tier.tiers[tier.tiers.length - 1].skill_points : tier.skill_points,
-    maxSkillPoints: tier.tiers ? tier.tiers[tier.tiers.length - 1].max_skill_points : tier.max_skill_points
+    maxSkillPoints: tier.tiers ? tier.tiers[tier.tiers.length - 1].max_skill_points : tier.max_skill_points,
+    iconUrl
   };
 }
 
@@ -376,10 +399,12 @@ async function fetchProfessionsFromBlizzard(firstName, lastName, accessToken) {
 
   const data = await res.json();
 
-  return {
-    primaries: (data.primaries || []).map(mapProfessionTier),
-    secondaries: (data.secondaries || []).map(mapProfessionTier)
-  };
+  const [primaries, secondaries] = await Promise.all([
+    Promise.all((data.primaries || []).map((p) => mapProfessionTier(p, accessToken))),
+    Promise.all((data.secondaries || []).map((p) => mapProfessionTier(p, accessToken)))
+  ]);
+
+  return { primaries, secondaries };
 }
 
 async function getCharacterProfessions(firstName, lastName) {
