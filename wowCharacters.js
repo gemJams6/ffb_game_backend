@@ -191,6 +191,39 @@ async function fetchAvatarUrl(slug, accessToken) {
   }
 }
 
+// Class icons are shared across every character of that class, so they're
+// cached by class id (not per-character) -- at most 13 lookups ever per
+// server run, however many characters are on the roster.
+const classIconCache = new Map(); // classId -> iconUrl (or null)
+
+async function fetchClassIconUrl(classHref, accessToken) {
+  try {
+    const classRes = await fetch(classHref, { headers: { Authorization: `Bearer ${accessToken}` } });
+    if (!classRes.ok) return null;
+    const classDetail = await classRes.json();
+    const mediaHref = classDetail.media && classDetail.media.key && classDetail.media.key.href;
+    if (!mediaHref) return null;
+
+    const mediaRes = await fetch(mediaHref, { headers: { Authorization: `Bearer ${accessToken}` } });
+    if (!mediaRes.ok) return null;
+    const mediaData = await mediaRes.json();
+    const icon = (mediaData.assets || []).find((a) => a.key === "icon");
+    return icon ? icon.value : null;
+  } catch (err) {
+    console.error("Failed to fetch class icon:", err);
+    return null;
+  }
+}
+
+async function getClassIconUrl(classId, classHref, accessToken) {
+  if (classId == null || !classHref) return null;
+  if (classIconCache.has(classId)) return classIconCache.get(classId);
+
+  const iconUrl = await fetchClassIconUrl(classHref, accessToken);
+  classIconCache.set(classId, iconUrl);
+  return iconUrl;
+}
+
 async function fetchCharacterFromBlizzard(firstName, lastName, accessToken) {
   const slug = `${firstName}-${lastName}`.toLowerCase();
   const url = `${PROFILE_BASE_URL}/${encodeURIComponent(slug)}?namespace=${NAMESPACE}&locale=en_US`;
@@ -208,12 +241,19 @@ async function fetchCharacterFromBlizzard(firstName, lastName, accessToken) {
   const key = characterKey(firstName, lastName);
   await recordDailySnapshot(key, data.level, data.experience);
 
+  const classIconUrl = await getClassIconUrl(
+    data.character_class && data.character_class.id,
+    data.character_class && data.character_class.key && data.character_class.key.href,
+    accessToken
+  );
+
   return {
     firstName,
     lastName,
     name: data.name,
     surname: data.surname,
     class: unwrapLocalized(data.character_class && data.character_class.name),
+    classIconUrl,
     level: data.level,
     experience: data.experience,
     xpToNextLevel,
