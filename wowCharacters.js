@@ -108,6 +108,26 @@ async function getWeeklyProgress(key, level, experience) {
   }
 }
 
+// --- Sparkline history: self-contained, flip INCLUDE_HISTORY to false (or
+// delete this block + its one call site in withWeeklyProgress) to revert. ---
+const INCLUDE_HISTORY = true;
+const HISTORY_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+
+async function getRecentHistory(key) {
+  if (!snapshotsCollection) return [];
+  try {
+    const docs = await snapshotsCollection
+      .find({ key, capturedAt: { $gte: new Date(Date.now() - HISTORY_WINDOW_MS) } })
+      .sort({ capturedAt: 1 })
+      .toArray();
+    return docs.map((d) => ({ capturedAt: d.capturedAt, totalXp: totalXpEarned(d.level, d.experience) }));
+  } catch (err) {
+    console.error(`Failed to load WoW history for ${key}:`, err);
+    return [];
+  }
+}
+// --- end sparkline history ---
+
 let cachedToken = null; // { accessToken, expiresAt }
 let tokenRequest = null; // in-flight promise, so concurrent callers share one fetch
 
@@ -283,11 +303,15 @@ async function mapWithConcurrency(items, limit, worker) {
 
 async function withWeeklyProgress(data) {
   if (data.error) return data;
-  const weekly = await getWeeklyProgress(characterKey(data.firstName, data.lastName), data.level, data.experience);
+  const key = characterKey(data.firstName, data.lastName);
+  const weekly = await getWeeklyProgress(key, data.level, data.experience);
+  // See the "Sparkline history" block above -- drop this one line to revert.
+  const history = INCLUDE_HISTORY ? await getRecentHistory(key) : [];
   return {
     ...data,
     weeklyLevelsGained: weekly ? weekly.levelsGained : null,
-    weeklyXpGained: weekly ? weekly.xpGained : null
+    weeklyXpGained: weekly ? weekly.xpGained : null,
+    history
   };
 }
 
