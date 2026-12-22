@@ -36,7 +36,7 @@ const {
   getCalculatorState,
   saveCalculatorState
 } = require("./newEraCalculator");
-const { getCharacterLeaderboard, initWowSnapshotsCollection } = require("./wowCharacters");
+const { getCharacterLeaderboard, getCharacterProfessions, initWowSnapshotsCollection } = require("./wowCharacters");
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -476,6 +476,17 @@ app.post("/api/wow-characters", async (req, res) => {
   } catch (error) {
     console.error("Error loading WoW characters:", error);
     res.status(error.statusCode || 500).json({ error: error.message || "Failed to load characters" });
+  }
+});
+
+app.post("/api/wow-characters/professions", async (req, res) => {
+  try {
+    const { firstName, lastName } = req.body;
+    const result = await getCharacterProfessions(firstName, lastName);
+    res.json(result);
+  } catch (error) {
+    console.error("Error loading WoW character professions:", error);
+    res.status(error.statusCode || 500).json({ error: error.message || "Failed to load professions" });
   }
 });
 

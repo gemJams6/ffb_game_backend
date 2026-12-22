@@ -354,4 +354,52 @@ async function getCharacterLeaderboard(characters) {
   );
 }
 
-module.exports = { getCharacterLeaderboard, initWowSnapshotsCollection };
+// Professions aren't part of the leaderboard payload -- they're fetched
+// lazily (one extra request) only when a player clicks into a character,
+// cached the same way as the main profile so repeat clicks are free.
+const professionsCache = new Map(); // key -> { data, fetchedAt }
+
+function mapProfessionTier(tier) {
+  return {
+    name: tier.profession && tier.profession.name,
+    skillPoints: tier.tiers ? tier.tiers[tier.tiers.length - 1].skill_points : tier.skill_points,
+    maxSkillPoints: tier.tiers ? tier.tiers[tier.tiers.length - 1].max_skill_points : tier.max_skill_points
+  };
+}
+
+async function fetchProfessionsFromBlizzard(firstName, lastName, accessToken) {
+  const slug = `${firstName}-${lastName}`.toLowerCase();
+  const url = `${PROFILE_BASE_URL}/${encodeURIComponent(slug)}/professions?namespace=${NAMESPACE}&locale=en_US`;
+
+  const res = await fetch(url, { headers: { Authorization: `Bearer ${accessToken}` } });
+  if (!res.ok) throw fail(`Blizzard professions request failed: ${res.status}`, res.status === 404 ? 404 : 502);
+
+  const data = await res.json();
+
+  return {
+    primaries: (data.primaries || []).map(mapProfessionTier),
+    secondaries: (data.secondaries || []).map(mapProfessionTier)
+  };
+}
+
+async function getCharacterProfessions(firstName, lastName) {
+  if (!firstName || !lastName) throw fail("firstName and lastName are required", 400);
+
+  const key = characterKey(firstName, lastName);
+  const cached = professionsCache.get(key);
+  const isStale = !cached || Date.now() - cached.fetchedAt >= CACHE_MAX_AGE_MS;
+
+  if (!isStale) return cached.data;
+
+  try {
+    const accessToken = await getAccessToken();
+    const data = await fetchProfessionsFromBlizzard(firstName, lastName, accessToken);
+    professionsCache.set(key, { data, fetchedAt: Date.now() });
+    return data;
+  } catch (err) {
+    if (cached) return cached.data; // serve stale rather than a hard failure
+    throw err;
+  }
+}
+
+module.exports = { getCharacterLeaderboard, getCharacterProfessions, initWowSnapshotsCollection };
