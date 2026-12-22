@@ -175,13 +175,30 @@ async function getAccessToken() {
   return tokenRequest;
 }
 
+// Best-effort only -- a character with no renderable portrait (or a media
+// fetch hiccup) shouldn't take down the whole character lookup over it.
+async function fetchAvatarUrl(slug, accessToken) {
+  const url = `${PROFILE_BASE_URL}/${encodeURIComponent(slug)}/character-media?namespace=${NAMESPACE}&locale=en_US`;
+  try {
+    const res = await fetch(url, { headers: { Authorization: `Bearer ${accessToken}` } });
+    if (!res.ok) return null;
+    const data = await res.json();
+    const avatar = (data.assets || []).find((a) => a.key === "avatar");
+    return avatar ? avatar.value : null;
+  } catch (err) {
+    console.error(`Failed to fetch character media for ${slug}:`, err);
+    return null;
+  }
+}
+
 async function fetchCharacterFromBlizzard(firstName, lastName, accessToken) {
   const slug = `${firstName}-${lastName}`.toLowerCase();
   const url = `${PROFILE_BASE_URL}/${encodeURIComponent(slug)}?namespace=${NAMESPACE}&locale=en_US`;
 
-  const res = await fetch(url, {
-    headers: { Authorization: `Bearer ${accessToken}` }
-  });
+  const [res, avatarUrl] = await Promise.all([
+    fetch(url, { headers: { Authorization: `Bearer ${accessToken}` } }),
+    fetchAvatarUrl(slug, accessToken)
+  ]);
 
   if (!res.ok) throw fail(`Blizzard character request failed: ${res.status}`, res.status === 404 ? 404 : 502);
 
@@ -201,7 +218,8 @@ async function fetchCharacterFromBlizzard(firstName, lastName, accessToken) {
     experience: data.experience,
     xpToNextLevel,
     xpPercent,
-    lastLoginTimestamp: data.last_login_timestamp
+    lastLoginTimestamp: data.last_login_timestamp,
+    avatarUrl
   };
 }
 
