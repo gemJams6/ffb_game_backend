@@ -323,6 +323,99 @@ async function computeItemLevel(equipmentHref, accessToken) {
   return Math.round(weightedSum / totalWeight);
 }
 
+// Item icons are also static per item id -- cached globally like item level.
+const itemIconCache = new Map(); // itemId -> iconUrl (or null)
+
+async function getItemIconUrl(itemId, mediaHref, accessToken) {
+  if (itemId == null || !mediaHref) return null;
+  if (itemIconCache.has(itemId)) return itemIconCache.get(itemId);
+
+  let iconUrl = null;
+  try {
+    const res = await fetch(mediaHref, { headers: { Authorization: `Bearer ${accessToken}` } });
+    if (res.ok) {
+      const mediaData = await res.json();
+      const icon = (mediaData.assets || []).find((a) => a.key === "icon");
+      iconUrl = icon ? icon.value : null;
+    }
+  } catch (err) {
+    console.error(`Failed to fetch icon for item ${itemId}:`, err);
+  }
+
+  itemIconCache.set(itemId, iconUrl);
+  return iconUrl;
+}
+
+// Equipped-item slot order, for displaying gear in a sensible reading order
+// rather than whatever order Blizzard happens to return.
+const SLOT_ORDER = [
+  "HEAD", "NECK", "SHOULDER", "BACK", "CHEST", "SHIRT", "TABARD", "WRIST",
+  "HANDS", "WAIST", "LEGS", "FEET", "FINGER_1", "FINGER_2", "TRINKET_1",
+  "TRINKET_2", "MAIN_HAND", "OFF_HAND", "RANGED"
+];
+
+async function mapEquippedItem(eq, accessToken) {
+  const itemId = eq.item && eq.item.id;
+  const itemHref = eq.item && eq.item.key && eq.item.key.href;
+  const mediaHref = eq.media && eq.media.key && eq.media.key.href;
+
+  const [level, iconUrl] = await Promise.all([
+    getItemLevel(itemId, itemHref, accessToken),
+    getItemIconUrl(itemId, mediaHref, accessToken)
+  ]);
+
+  return {
+    slot: eq.slot && eq.slot.type,
+    slotName: unwrapLocalized(eq.slot && eq.slot.name),
+    name: unwrapLocalized(eq.name),
+    quality: eq.quality && eq.quality.type,
+    itemLevel: level,
+    iconUrl
+  };
+}
+
+// Gear: fetched lazily (one extra request) only when a player clicks into a
+// character, cached the same way as professions.
+const gearCache = new Map(); // key -> { data, fetchedAt }
+
+async function fetchGearFromBlizzard(firstName, lastName, accessToken) {
+  const slug = `${firstName}-${lastName}`.toLowerCase();
+  const url = `${PROFILE_BASE_URL}/${encodeURIComponent(slug)}/equipment?namespace=${NAMESPACE}&locale=en_US`;
+
+  const res = await fetch(url, { headers: { Authorization: `Bearer ${accessToken}` } });
+  if (!res.ok) throw fail(`Blizzard equipment request failed: ${res.status}`, res.status === 404 ? 404 : 502);
+
+  const data = await res.json();
+  const equippedItems = Array.isArray(data.equipped_items) ? data.equipped_items : [];
+
+  const items = await mapWithConcurrency(equippedItems, MAX_CONCURRENT_REQUESTS, (eq) =>
+    mapEquippedItem(eq, accessToken)
+  );
+  items.sort((a, b) => SLOT_ORDER.indexOf(a.slot) - SLOT_ORDER.indexOf(b.slot));
+
+  return { items };
+}
+
+async function getCharacterGear(firstName, lastName) {
+  if (!firstName || !lastName) throw fail("firstName and lastName are required", 400);
+
+  const key = characterKey(firstName, lastName);
+  const cached = gearCache.get(key);
+  const isStale = !cached || Date.now() - cached.fetchedAt >= CACHE_MAX_AGE_MS;
+
+  if (!isStale) return cached.data;
+
+  try {
+    const accessToken = await getAccessToken();
+    const data = await fetchGearFromBlizzard(firstName, lastName, accessToken);
+    gearCache.set(key, { data, fetchedAt: Date.now() });
+    return data;
+  } catch (err) {
+    if (cached) return cached.data; // serve stale rather than a hard failure
+    throw err;
+  }
+}
+
 async function fetchCharacterFromBlizzard(firstName, lastName, accessToken) {
   const slug = `${firstName}-${lastName}`.toLowerCase();
   const url = `${PROFILE_BASE_URL}/${encodeURIComponent(slug)}?namespace=${NAMESPACE}&locale=en_US`;
@@ -493,4 +586,4 @@ async function getCharacterProfessions(firstName, lastName) {
   }
 }
 
-module.exports = { getCharacterLeaderboard, getCharacterProfessions, initWowSnapshotsCollection };
+module.exports = { getCharacterLeaderboard, getCharacterProfessions, getCharacterGear, initWowSnapshotsCollection };
