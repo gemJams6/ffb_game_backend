@@ -365,13 +365,8 @@ async function mapEquippedItem(eq, accessToken) {
   ]);
 
   let _rawItem = null;
-  if (level == null && itemHref) {
-    try {
-      const res = await fetch(itemHref, { headers: { Authorization: `Bearer ${accessToken}` } });
-      _rawItem = res.ok ? await res.json() : { error: res.status };
-    } catch (err) {
-      _rawItem = { error: err.message };
-    }
+  if (level == null) {
+    _rawItem = { itemId, itemHref, mediaHref };
   }
 
   return {
