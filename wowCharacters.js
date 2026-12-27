@@ -370,7 +370,8 @@ async function mapEquippedItem(eq, accessToken) {
     name: unwrapLocalized(eq.name),
     quality: eq.quality && eq.quality.type,
     itemLevel: level,
-    iconUrl
+    iconUrl,
+    _rawEq: eq.slot && eq.slot.type === "MAIN_HAND" ? eq : undefined
   };
 }
 
