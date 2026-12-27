@@ -297,7 +297,8 @@ async function fetchCharacterFromBlizzard(firstName, lastName, accessToken) {
     itemLevel: data.average_item_level,
     equippedItemLevel: data.equipped_item_level,
     lastLoginTimestamp: data.last_login_timestamp,
-    avatarUrl
+    avatarUrl,
+    _raw: data
   };
 }
 
