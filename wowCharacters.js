@@ -283,6 +283,9 @@ async function fetchCharacterFromBlizzard(firstName, lastName, accessToken) {
     accessToken
   );
 
+  const equipmentHref = data.equipment && data.equipment.href;
+  const equipmentDebug = equipmentHref ? await fetchJsonDebug(equipmentHref, accessToken) : null;
+
   return {
     firstName,
     lastName,
@@ -294,12 +297,22 @@ async function fetchCharacterFromBlizzard(firstName, lastName, accessToken) {
     experience: data.experience,
     xpToNextLevel,
     xpPercent,
-    itemLevel: data.average_item_level,
-    equippedItemLevel: data.equipped_item_level,
     lastLoginTimestamp: data.last_login_timestamp,
     avatarUrl,
-    _raw: data
+    _rawEquipment: equipmentDebug
   };
+}
+
+// TEMPORARY debug helper -- inspecting the /equipment response shape to
+// figure out how item level is represented on this private server.
+async function fetchJsonDebug(href, accessToken) {
+  try {
+    const res = await fetch(href, { headers: { Authorization: `Bearer ${accessToken}` } });
+    if (!res.ok) return { error: `equipment fetch failed: ${res.status}` };
+    return await res.json();
+  } catch (err) {
+    return { error: err.message };
+  }
 }
 
 // Runs `items` through `worker` with at most `limit` in flight at once --
