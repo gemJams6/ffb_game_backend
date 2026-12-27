@@ -262,26 +262,27 @@ async function getProfessionIconUrl(professionId, professionHref, accessToken) {
 
 // Item level is static per item id on this server (gear doesn't change
 // level after the fact), so it's cached globally and shared across every
-// character that happens to have the same item equipped.
-const itemLevelCache = new Map(); // itemId -> level (or null)
+// character that happens to have the same item equipped. Only successful
+// lookups are cached -- a transient failure (e.g. hitting Blizzard's rate
+// limit while averaging a whole roster's gear at once) shouldn't poison the
+// cache with a permanent null.
+const itemLevelCache = new Map(); // itemId -> level
 
 async function getItemLevel(itemId, itemHref, accessToken) {
   if (itemId == null || !itemHref) return null;
   if (itemLevelCache.has(itemId)) return itemLevelCache.get(itemId);
 
-  let level = null;
   try {
     const res = await fetch(itemHref, { headers: { Authorization: `Bearer ${accessToken}` } });
-    if (res.ok) {
-      const data = await res.json();
-      level = typeof data.level === "number" ? data.level : null;
-    }
+    if (!res.ok) return null;
+    const data = await res.json();
+    const level = typeof data.level === "number" ? data.level : null;
+    if (level != null) itemLevelCache.set(itemId, level);
+    return level;
   } catch (err) {
     console.error(`Failed to fetch item level for item ${itemId}:`, err);
+    return null;
   }
-
-  itemLevelCache.set(itemId, level);
-  return level;
 }
 
 // Mirrors Blizzard's own average item level calc: averages equipped gear,
@@ -323,27 +324,26 @@ async function computeItemLevel(equipmentHref, accessToken) {
   return Math.round(weightedSum / totalWeight);
 }
 
-// Item icons are also static per item id -- cached globally like item level.
-const itemIconCache = new Map(); // itemId -> iconUrl (or null)
+// Item icons are also static per item id -- cached globally like item
+// level, and likewise only cached on success (see getItemLevel).
+const itemIconCache = new Map(); // itemId -> iconUrl
 
 async function getItemIconUrl(itemId, mediaHref, accessToken) {
   if (itemId == null || !mediaHref) return null;
   if (itemIconCache.has(itemId)) return itemIconCache.get(itemId);
 
-  let iconUrl = null;
   try {
     const res = await fetch(mediaHref, { headers: { Authorization: `Bearer ${accessToken}` } });
-    if (res.ok) {
-      const mediaData = await res.json();
-      const icon = (mediaData.assets || []).find((a) => a.key === "icon");
-      iconUrl = icon ? icon.value : null;
-    }
+    if (!res.ok) return null;
+    const mediaData = await res.json();
+    const icon = (mediaData.assets || []).find((a) => a.key === "icon");
+    const iconUrl = icon ? icon.value : null;
+    if (iconUrl != null) itemIconCache.set(itemId, iconUrl);
+    return iconUrl;
   } catch (err) {
     console.error(`Failed to fetch icon for item ${itemId}:`, err);
+    return null;
   }
-
-  itemIconCache.set(itemId, iconUrl);
-  return iconUrl;
 }
 
 // Equipped-item slot order, for displaying gear in a sensible reading order
