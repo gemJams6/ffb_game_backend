@@ -354,6 +354,33 @@ const SLOT_ORDER = [
   "TRINKET_2", "MAIN_HAND", "OFF_HAND", "RANGED"
 ];
 
+// Builds a plain-text, newline-joined tooltip (requirements, armor/weapon
+// stats, enchant bonuses, proc effects) straight from fields the equipment
+// response already includes -- no extra API call needed.
+function buildItemTooltip(eq, level) {
+  const lines = [];
+  if (level != null) lines.push(`Item Level ${level}`);
+  if (eq.requirements && eq.requirements.level && eq.requirements.level.display_string) {
+    lines.push(eq.requirements.level.display_string);
+  }
+  if (eq.armor && eq.armor.display && eq.armor.display.display_string) {
+    lines.push(eq.armor.display.display_string);
+  }
+  if (eq.weapon) {
+    const { damage, attack_speed: attackSpeed, dps } = eq.weapon;
+    if (damage && damage.display_string) lines.push(damage.display_string);
+    if (attackSpeed && attackSpeed.display_string) lines.push(attackSpeed.display_string);
+    if (dps && dps.display_string) lines.push(dps.display_string);
+  }
+  (eq.stats || []).forEach((s) => {
+    if (s.display && s.display.display_string) lines.push(s.display.display_string);
+  });
+  (eq.spells || []).forEach((s) => {
+    if (s.description) lines.push(s.description);
+  });
+  return lines.join("\n");
+}
+
 async function mapEquippedItem(eq, accessToken) {
   const itemId = eq.item && eq.item.id;
   const itemHref = eq.item && eq.item.key && eq.item.key.href;
@@ -371,7 +398,7 @@ async function mapEquippedItem(eq, accessToken) {
     quality: eq.quality && eq.quality.type,
     itemLevel: level,
     iconUrl,
-    _rawEq: eq.slot && eq.slot.type === "MAIN_HAND" ? eq : undefined
+    tooltip: buildItemTooltip(eq, level)
   };
 }
 
