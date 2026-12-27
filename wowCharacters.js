@@ -294,6 +294,8 @@ async function fetchCharacterFromBlizzard(firstName, lastName, accessToken) {
     experience: data.experience,
     xpToNextLevel,
     xpPercent,
+    itemLevel: data.average_item_level,
+    equippedItemLevel: data.equipped_item_level,
     lastLoginTimestamp: data.last_login_timestamp,
     avatarUrl
   };
