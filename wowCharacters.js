@@ -364,19 +364,13 @@ async function mapEquippedItem(eq, accessToken) {
     getItemIconUrl(itemId, mediaHref, accessToken)
   ]);
 
-  let _rawItem = null;
-  if (level == null) {
-    _rawItem = { itemId, itemHref, mediaHref };
-  }
-
   return {
     slot: eq.slot && eq.slot.type,
     slotName: unwrapLocalized(eq.slot && eq.slot.name),
     name: unwrapLocalized(eq.name),
     quality: eq.quality && eq.quality.type,
     itemLevel: level,
-    iconUrl,
-    _rawItem
+    iconUrl
   };
 }
 
