@@ -364,13 +364,24 @@ async function mapEquippedItem(eq, accessToken) {
     getItemIconUrl(itemId, mediaHref, accessToken)
   ]);
 
+  let _rawItem = null;
+  if (level == null && itemHref) {
+    try {
+      const res = await fetch(itemHref, { headers: { Authorization: `Bearer ${accessToken}` } });
+      _rawItem = res.ok ? await res.json() : { error: res.status };
+    } catch (err) {
+      _rawItem = { error: err.message };
+    }
+  }
+
   return {
     slot: eq.slot && eq.slot.type,
     slotName: unwrapLocalized(eq.slot && eq.slot.name),
     name: unwrapLocalized(eq.name),
     quality: eq.quality && eq.quality.type,
     itemLevel: level,
-    iconUrl
+    iconUrl,
+    _rawItem
   };
 }
 
