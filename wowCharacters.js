@@ -260,6 +260,69 @@ async function getProfessionIconUrl(professionId, professionHref, accessToken) {
   return iconUrl;
 }
 
+// Item level is static per item id on this server (gear doesn't change
+// level after the fact), so it's cached globally and shared across every
+// character that happens to have the same item equipped.
+const itemLevelCache = new Map(); // itemId -> level (or null)
+
+async function getItemLevel(itemId, itemHref, accessToken) {
+  if (itemId == null || !itemHref) return null;
+  if (itemLevelCache.has(itemId)) return itemLevelCache.get(itemId);
+
+  let level = null;
+  try {
+    const res = await fetch(itemHref, { headers: { Authorization: `Bearer ${accessToken}` } });
+    if (res.ok) {
+      const data = await res.json();
+      level = typeof data.level === "number" ? data.level : null;
+    }
+  } catch (err) {
+    console.error(`Failed to fetch item level for item ${itemId}:`, err);
+  }
+
+  itemLevelCache.set(itemId, level);
+  return level;
+}
+
+// Mirrors Blizzard's own average item level calc: averages equipped gear,
+// counting two-handed weapons twice (they fill both hand slots) and
+// skipping the purely cosmetic shirt/tabard slots.
+async function computeItemLevel(equipmentHref, accessToken) {
+  if (!equipmentHref) return null;
+
+  let equipmentData;
+  try {
+    const res = await fetch(equipmentHref, { headers: { Authorization: `Bearer ${accessToken}` } });
+    if (!res.ok) return null;
+    equipmentData = await res.json();
+  } catch (err) {
+    console.error(`Failed to fetch equipment via ${equipmentHref}:`, err);
+    return null;
+  }
+
+  const equippedItems = Array.isArray(equipmentData.equipped_items) ? equipmentData.equipped_items : [];
+  const relevant = equippedItems.filter(
+    (eq) => eq.slot && eq.slot.type !== "SHIRT" && eq.slot.type !== "TABARD"
+  );
+  if (relevant.length === 0) return null;
+
+  const weighted = await mapWithConcurrency(relevant, MAX_CONCURRENT_REQUESTS, async (eq) => {
+    const itemId = eq.item && eq.item.id;
+    const itemHref = eq.item && eq.item.key && eq.item.key.href;
+    const level = await getItemLevel(itemId, itemHref, accessToken);
+    if (level == null) return null;
+    const weight = eq.inventory_type && eq.inventory_type.type === "TWOHWEAPON" ? 2 : 1;
+    return { level, weight };
+  });
+
+  const valid = weighted.filter(Boolean);
+  if (valid.length === 0) return null;
+
+  const totalWeight = valid.reduce((sum, v) => sum + v.weight, 0);
+  const weightedSum = valid.reduce((sum, v) => sum + v.level * v.weight, 0);
+  return Math.round(weightedSum / totalWeight);
+}
+
 async function fetchCharacterFromBlizzard(firstName, lastName, accessToken) {
   const slug = `${firstName}-${lastName}`.toLowerCase();
   const url = `${PROFILE_BASE_URL}/${encodeURIComponent(slug)}?namespace=${NAMESPACE}&locale=en_US`;
@@ -283,12 +346,7 @@ async function fetchCharacterFromBlizzard(firstName, lastName, accessToken) {
     accessToken
   );
 
-  const equipmentHref = data.equipment && data.equipment.href;
-  const equipmentDebug = equipmentHref ? await fetchJsonDebug(equipmentHref, accessToken) : null;
-  const firstItemHref = equipmentDebug && equipmentDebug.equipped_items &&
-    equipmentDebug.equipped_items[0] && equipmentDebug.equipped_items[0].item &&
-    equipmentDebug.equipped_items[0].item.key && equipmentDebug.equipped_items[0].item.key.href;
-  const itemDebug = firstItemHref ? await fetchJsonDebug(firstItemHref, accessToken) : null;
+  const itemLevel = await computeItemLevel(data.equipment && data.equipment.href, accessToken);
 
   return {
     firstName,
@@ -301,22 +359,10 @@ async function fetchCharacterFromBlizzard(firstName, lastName, accessToken) {
     experience: data.experience,
     xpToNextLevel,
     xpPercent,
+    itemLevel,
     lastLoginTimestamp: data.last_login_timestamp,
-    avatarUrl,
-    _rawItem: itemDebug
+    avatarUrl
   };
-}
-
-// TEMPORARY debug helper -- inspecting the /equipment response shape to
-// figure out how item level is represented on this private server.
-async function fetchJsonDebug(href, accessToken) {
-  try {
-    const res = await fetch(href, { headers: { Authorization: `Bearer ${accessToken}` } });
-    if (!res.ok) return { error: `equipment fetch failed: ${res.status}` };
-    return await res.json();
-  } catch (err) {
-    return { error: err.message };
-  }
 }
 
 // Runs `items` through `worker` with at most `limit` in flight at once --
