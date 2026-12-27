@@ -285,6 +285,10 @@ async function fetchCharacterFromBlizzard(firstName, lastName, accessToken) {
 
   const equipmentHref = data.equipment && data.equipment.href;
   const equipmentDebug = equipmentHref ? await fetchJsonDebug(equipmentHref, accessToken) : null;
+  const firstItemHref = equipmentDebug && equipmentDebug.equipped_items &&
+    equipmentDebug.equipped_items[0] && equipmentDebug.equipped_items[0].item &&
+    equipmentDebug.equipped_items[0].item.key && equipmentDebug.equipped_items[0].item.key.href;
+  const itemDebug = firstItemHref ? await fetchJsonDebug(firstItemHref, accessToken) : null;
 
   return {
     firstName,
@@ -299,7 +303,7 @@ async function fetchCharacterFromBlizzard(firstName, lastName, accessToken) {
     xpPercent,
     lastLoginTimestamp: data.last_login_timestamp,
     avatarUrl,
-    _rawEquipment: equipmentDebug
+    _rawItem: itemDebug
   };
 }
 
