@@ -55,6 +55,7 @@ function totalXpEarned(level, experience) {
 const WEEKLY_PROGRESS_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 
 let snapshotsCollection;
+let maxLevelCollection;
 
 function initWowSnapshotsCollection(db) {
   snapshotsCollection = db.collection("wowCharacterSnapshots");
@@ -62,6 +63,11 @@ function initWowSnapshotsCollection(db) {
   // delta without the collection growing unbounded on every 4h poll.
   snapshotsCollection.createIndex({ key: 1, day: 1 }, { unique: true }).catch((err) => {
     console.error("Failed to create wow snapshot index:", err);
+  });
+
+  maxLevelCollection = db.collection("wowMaxLevelAchievements");
+  maxLevelCollection.createIndex({ key: 1 }, { unique: true }).catch((err) => {
+    console.error("Failed to create wow max-level index:", err);
   });
 }
 
@@ -127,6 +133,53 @@ async function getRecentHistory(key) {
   }
 }
 // --- end sparkline history ---
+
+// --- Max-level (60) achievement tracking: self-contained, drop this block
+// + its one call site in withWeeklyProgress to revert. Records (once,
+// permanently) when each character first reached level 60, so the UI can
+// show "dinged 60 on <date>" plus who got there first. ---
+const MAX_LEVEL = 60;
+const maxLevelCache = new Map(); // key -> achievedAt, avoids hitting Mongo every request once known
+
+async function getMaxLevelAchievedAt(key, firstName, lastName, level) {
+  if (level < MAX_LEVEL) return null;
+  if (maxLevelCache.has(key)) return maxLevelCache.get(key);
+  if (!maxLevelCollection) return null;
+
+  try {
+    const existing = await maxLevelCollection.findOne({ key });
+    if (existing) {
+      maxLevelCache.set(key, existing.achievedAt);
+      return existing.achievedAt;
+    }
+
+    // Backfill from snapshot history in case this character hit 60 before
+    // we started tracking the milestone -- otherwise everyone already at
+    // max level would wrongly show today as their ding date.
+    const earliestAtMax = snapshotsCollection
+      ? await snapshotsCollection
+          .find({ key, level: { $gte: MAX_LEVEL } })
+          .sort({ capturedAt: 1 })
+          .limit(1)
+          .next()
+      : null;
+    const achievedAt = (earliestAtMax && earliestAtMax.capturedAt) || new Date();
+
+    await maxLevelCollection.updateOne(
+      { key },
+      { $setOnInsert: { key, firstName, lastName, achievedAt } },
+      { upsert: true }
+    );
+    const stored = await maxLevelCollection.findOne({ key });
+    const finalAchievedAt = stored ? stored.achievedAt : achievedAt;
+    maxLevelCache.set(key, finalAchievedAt);
+    return finalAchievedAt;
+  } catch (err) {
+    console.error(`Failed to record WoW max-level achievement for ${key}:`, err);
+    return null;
+  }
+}
+// --- end max-level achievement tracking ---
 
 let cachedToken = null; // { accessToken, expiresAt }
 let tokenRequest = null; // in-flight promise, so concurrent callers share one fetch
@@ -510,11 +563,13 @@ async function withWeeklyProgress(data) {
   const weekly = await getWeeklyProgress(key, data.level, data.experience);
   // See the "Sparkline history" block above -- drop this one line to revert.
   const history = INCLUDE_HISTORY ? await getRecentHistory(key) : [];
+  const maxLevelAchievedAt = await getMaxLevelAchievedAt(key, data.firstName, data.lastName, data.level);
   return {
     ...data,
     weeklyLevelsGained: weekly ? weekly.levelsGained : null,
     weeklyXpGained: weekly ? weekly.xpGained : null,
-    history
+    history,
+    maxLevelAchievedAt
   };
 }
 
