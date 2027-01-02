@@ -288,29 +288,46 @@ async function fetchIconUrlViaMediaLink(detailHref, accessToken) {
 
 // Class icons are shared across every character of that class, so they're
 // cached by class id (not per-character) -- at most 13 lookups ever per
-// server run, however many characters are on the roster.
-const classIconCache = new Map(); // classId -> iconUrl (or null)
+// server run, however many characters are on the roster. Only successful
+// lookups are cached, and concurrent lookups for the same class share one
+// in-flight request -- otherwise two same-class characters fetched at once
+// could race (one succeeds, one hits a transient failure) and whichever
+// finishes last would permanently poison the shared cache with null for
+// every character of that class.
+const classIconCache = new Map(); // classId -> iconUrl
+const classIconRequests = new Map(); // classId -> in-flight promise
 
 async function getClassIconUrl(classId, classHref, accessToken) {
   if (classId == null || !classHref) return null;
   if (classIconCache.has(classId)) return classIconCache.get(classId);
+  if (classIconRequests.has(classId)) return classIconRequests.get(classId);
 
-  const iconUrl = await fetchIconUrlViaMediaLink(classHref, accessToken);
-  classIconCache.set(classId, iconUrl);
-  return iconUrl;
+  const request = fetchIconUrlViaMediaLink(classHref, accessToken).then((iconUrl) => {
+    if (iconUrl != null) classIconCache.set(classId, iconUrl);
+    classIconRequests.delete(classId);
+    return iconUrl;
+  });
+  classIconRequests.set(classId, request);
+  return request;
 }
 
 // Same idea for professions -- cached by profession id, shared across every
 // character that has that profession.
-const professionIconCache = new Map(); // professionId -> iconUrl (or null)
+const professionIconCache = new Map(); // professionId -> iconUrl
+const professionIconRequests = new Map(); // professionId -> in-flight promise
 
 async function getProfessionIconUrl(professionId, professionHref, accessToken) {
   if (professionId == null || !professionHref) return null;
   if (professionIconCache.has(professionId)) return professionIconCache.get(professionId);
+  if (professionIconRequests.has(professionId)) return professionIconRequests.get(professionId);
 
-  const iconUrl = await fetchIconUrlViaMediaLink(professionHref, accessToken);
-  professionIconCache.set(professionId, iconUrl);
-  return iconUrl;
+  const request = fetchIconUrlViaMediaLink(professionHref, accessToken).then((iconUrl) => {
+    if (iconUrl != null) professionIconCache.set(professionId, iconUrl);
+    professionIconRequests.delete(professionId);
+    return iconUrl;
+  });
+  professionIconRequests.set(professionId, request);
+  return request;
 }
 
 // Item level is static per item id on this server (gear doesn't change
