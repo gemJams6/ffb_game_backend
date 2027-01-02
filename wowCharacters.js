@@ -56,6 +56,7 @@ const WEEKLY_PROGRESS_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 
 let snapshotsCollection;
 let maxLevelCollection;
+let sessionCollection;
 
 function initWowSnapshotsCollection(db) {
   snapshotsCollection = db.collection("wowCharacterSnapshots");
@@ -68,6 +69,11 @@ function initWowSnapshotsCollection(db) {
   maxLevelCollection = db.collection("wowMaxLevelAchievements");
   maxLevelCollection.createIndex({ key: 1 }, { unique: true }).catch((err) => {
     console.error("Failed to create wow max-level index:", err);
+  });
+
+  sessionCollection = db.collection("wowCharacterSessions");
+  sessionCollection.createIndex({ key: 1 }, { unique: true }).catch((err) => {
+    console.error("Failed to create wow session index:", err);
   });
 }
 
@@ -180,6 +186,74 @@ async function getMaxLevelAchievedAt(key, firstName, lastName, level) {
   }
 }
 // --- end max-level achievement tracking ---
+
+// --- Last session tracking: self-contained, drop this block + its one call
+// site in withWeeklyProgress to revert. A "session" is bounded by the
+// character's own last_login_timestamp changing -- when a poll notices a
+// new login timestamp, it finalizes the just-ended session's XP/level
+// gain using whatever was last observed for the *previous* login, and only
+// keeps it if something actually changed (a login with no XP/level change
+// isn't a "session" worth showing, per the ask). Resolution is limited to
+// the ~4h poll cadence (CACHE_MAX_AGE_MS), since that's how often we can
+// even notice the login timestamp moved.
+async function getLastSession(key, firstName, lastName, level, experience, loginTimestamp) {
+  if (!sessionCollection || loginTimestamp == null) return null;
+
+  try {
+    const existing = await sessionCollection.findOne({ key });
+    const now = new Date();
+
+    if (!existing) {
+      // First time seeing this character -- seed the baseline, nothing to report yet.
+      await sessionCollection.updateOne(
+        { key },
+        {
+          $set: {
+            key, firstName, lastName, loginTimestamp,
+            baselineLevel: level, baselineExperience: experience,
+            lastSeenLevel: level, lastSeenExperience: experience, lastSeenAt: now
+          }
+        },
+        { upsert: true }
+      );
+      return null;
+    }
+
+    if (existing.loginTimestamp === loginTimestamp) {
+      // Still the same login -- not finalized yet, just roll the "last
+      // seen" stats forward and keep reporting the last completed session.
+      await sessionCollection.updateOne({ key }, { $set: { lastSeenLevel: level, lastSeenExperience: experience, lastSeenAt: now } });
+      return existing.lastSession || null;
+    }
+
+    // Login changed since the last poll -- the previous login's session
+    // just ended. Finalize it from what we last actually observed during
+    // that login, not the brand-new numbers (which belong to the new one).
+    const levelsGained = existing.lastSeenLevel - existing.baselineLevel;
+    const xpGained = totalXpEarned(existing.lastSeenLevel, existing.lastSeenExperience) -
+      totalXpEarned(existing.baselineLevel, existing.baselineExperience);
+
+    const lastSession = levelsGained > 0 || xpGained > 0
+      ? { levelsGained, xpGained, since: new Date(existing.loginTimestamp), until: existing.lastSeenAt }
+      : existing.lastSession || null; // no real play happened -- keep showing whatever the last real session was
+
+    await sessionCollection.updateOne(
+      { key },
+      {
+        $set: {
+          loginTimestamp, baselineLevel: level, baselineExperience: experience,
+          lastSeenLevel: level, lastSeenExperience: experience, lastSeenAt: now, lastSession
+        }
+      }
+    );
+
+    return lastSession;
+  } catch (err) {
+    console.error(`Failed to compute WoW last session for ${key}:`, err);
+    return null;
+  }
+}
+// --- end last session tracking ---
 
 let cachedToken = null; // { accessToken, expiresAt }
 let tokenRequest = null; // in-flight promise, so concurrent callers share one fetch
@@ -581,12 +655,14 @@ async function withWeeklyProgress(data) {
   // See the "Sparkline history" block above -- drop this one line to revert.
   const history = INCLUDE_HISTORY ? await getRecentHistory(key) : [];
   const maxLevelAchievedAt = await getMaxLevelAchievedAt(key, data.firstName, data.lastName, data.level);
+  const lastSession = await getLastSession(key, data.firstName, data.lastName, data.level, data.experience, data.lastLoginTimestamp);
   return {
     ...data,
     weeklyLevelsGained: weekly ? weekly.levelsGained : null,
     weeklyXpGained: weekly ? weekly.xpGained : null,
     history,
-    maxLevelAchievedAt
+    maxLevelAchievedAt,
+    lastSession
   };
 }
 
