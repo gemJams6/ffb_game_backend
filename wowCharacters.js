@@ -536,6 +536,7 @@ async function fetchCharacterFromBlizzard(firstName, lastName, accessToken) {
     data.character_class && data.character_class.key && data.character_class.key.href,
     accessToken
   );
+  const _rawClass = data.character_class;
 
   const itemLevel = await computeItemLevel(data.equipment && data.equipment.href, accessToken);
 
@@ -546,6 +547,7 @@ async function fetchCharacterFromBlizzard(firstName, lastName, accessToken) {
     surname: data.surname,
     class: unwrapLocalized(data.character_class && data.character_class.name),
     classIconUrl,
+    _rawClass,
     level: data.level,
     experience: data.experience,
     xpToNextLevel,
